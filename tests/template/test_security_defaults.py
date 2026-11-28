@@ -125,7 +125,7 @@ def test_openai_categorization_is_optional_for_local_provider_boot() -> None:
     assert "chromadb" in patcher  # nosec B101
     assert "faiss-cpu" in patcher  # nosec B101
     assert "elasticsearch>=8,<9" in patcher  # nosec B101
-    assert "weaviate-client>=4,<4.25" in patcher  # nosec B101
+    assert "+weaviate-client>=4.25\n" in patcher  # nosec B101
     assert "qdrant_is_external" in patcher  # nosec B101
     assert "Keep this precedence aligned" in patcher  # nosec B101
     assert "def _get_embedding_model_dims()" in patcher  # nosec B101
@@ -323,3 +323,118 @@ def test_openmemory_submodule_uses_official_upstream() -> None:
     assert "url = https://github.com/mem0ai/mem0" in gitmodules  # nosec B101
     assert "url = https://github.com/JSONbored/mem0" not in gitmodules  # nosec B101
     assert "submodule_ref_template" not in app_manifest  # nosec B101
+
+
+SDK_LLM_PROVIDERS = {
+    "openai",
+    "openai_structured",
+    "anthropic",
+    "azure_openai",
+    "azure_openai_structured",
+    "ollama",
+    "together",
+    "groq",
+    "litellm",
+    "aws_bedrock",
+    "gemini",
+    "deepseek",
+    "xai",
+    "lmstudio",
+    "vllm",
+    "minimax",
+    "sarvam",
+    "langchain",
+}
+SDK_EMBEDDER_PROVIDERS = {
+    "openai",
+    "azure_openai",
+    "ollama",
+    "huggingface",
+    "fastembed",
+    "vertexai",
+    "gemini",
+    "lmstudio",
+    "together",
+    "langchain",
+    "aws_bedrock",
+}
+PROVIDER_SECRETS = (
+    "ANTHROPIC_API_KEY",
+    "GOOGLE_API_KEY",
+    "GROQ_API_KEY",
+    "TOGETHER_API_KEY",
+    "DEEPSEEK_API_KEY",
+    "XAI_API_KEY",
+    "MINIMAX_API_KEY",
+    "SARVAM_API_KEY",
+    "VLLM_API_KEY",
+    "OPENROUTER_API_KEY",
+    "HUGGINGFACE_API_KEY",
+    "LLM_AZURE_OPENAI_API_KEY",
+    "EMBEDDING_AZURE_OPENAI_API_KEY",
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "PINECONE_API_KEY",
+    "TURBOPUFFER_API_KEY",
+    "UPSTASH_VECTOR_REST_TOKEN",
+)
+
+
+def _targets() -> dict[str, ET.Element]:
+    root = _template_root()
+    return {config.attrib["Target"]: config for config in root.findall("Config")}
+
+
+def test_provider_choices_match_the_mem0_sdk_factories() -> None:
+    # mem0ai 2.2.1 LlmFactory / EmbedderFactory provider_to_class keys.
+    targets = _targets()
+    llm = targets["LLM_PROVIDER"].attrib["Default"].split("|")
+    embedder = targets["EMBEDDER_PROVIDER"].attrib["Default"].split("|")
+
+    assert llm[0] == "auto" and embedder[0] == "auto"  # nosec B101
+    assert set(llm[1:]) == SDK_LLM_PROVIDERS  # nosec B101
+    assert set(embedder[1:]) == SDK_EMBEDDER_PROVIDERS  # nosec B101
+
+
+def test_sdk_telemetry_is_off_and_its_history_persists() -> None:
+    dockerfile = (REPO_ROOT / "Dockerfile").read_text()
+    bootstrap = (REPO_ROOT / "rootfs/etc/cont-init.d/01-bootstrap.sh").read_text()
+    telemetry = _targets()["MEM0_TELEMETRY"]
+
+    assert "ENV MEM0_TELEMETRY=False\n" in dockerfile  # nosec B101
+    assert "ENV MEM0_DIR=/mem0/storage/mem0\n" in dockerfile  # nosec B101
+    assert 'export MEM0_TELEMETRY="${MEM0_TELEMETRY:-False}"' in bootstrap  # nosec B101
+    assert 'mkdir -p "${MEM0_DIR}"' in bootstrap  # nosec B101
+    assert telemetry.attrib["Default"] == "false|true"  # nosec B101
+    assert telemetry.text == "false"  # nosec B101
+
+
+def test_provider_secrets_are_masked() -> None:
+    targets = _targets()
+
+    for target in PROVIDER_SECRETS:
+        assert targets[target].attrib["Mask"] == "true", target  # nosec B101
+
+
+def test_bundled_qdrant_steps_through_each_minor_version() -> None:
+    dockerfile = (REPO_ROOT / "Dockerfile").read_text()
+    script = (REPO_ROOT / "rootfs/etc/mem0-aio/qdrant-step-upgrade.sh").read_text()
+    run = (REPO_ROOT / "rootfs/etc/services.d/qdrant/run").read_text()
+
+    for minor in ("1.18", "1.19"):
+        stage = f"AS qdrant-{minor.replace('.', '-')}\n"
+        assert stage in dockerfile  # nosec B101
+        binary = f"/usr/local/lib/mem0-aio/qdrant-{minor}/qdrant"
+        assert binary in dockerfile  # nosec B101
+    assert "step_minors=(1.18 1.19)" in script  # nosec B101
+    assert 'current_minor="1.20"' in script  # nosec B101
+    step = run.index("bash /etc/mem0-aio/qdrant-step-upgrade.sh")
+    assert step < run.index("exec /usr/local/bin/qdrant")  # nosec B101
+
+
+def test_api_service_drops_blank_variables_before_start() -> None:
+    run = (REPO_ROOT / "rootfs/etc/services.d/fastapi/run").read_text()
+
+    scrub = run.index('if v == "" and k.isidentifier()')
+    assert scrub < run.index("exec /opt/venv/bin/python")  # nosec B101

@@ -1,7 +1,7 @@
 # checkov:skip=CKV_DOCKER_3: s6 init coordinates multiple bundled services before they drop privileges, so this image does not use a single final USER instruction
 # checkov:skip=CKV_DOCKER_7: the qdrant helper stage is pinned by immutable digest instead of a mutable tag
 # checkov:skip=CKV_DOCKER_9: package versions are resolved with apt-cache madison before apt-get install
-FROM jsonbored/aio-base:s6-3.2.1.0@sha256:07db479a01a95ba28480b4605f5d1cc8bedb574b77cf167ee46e29b9558fee90 AS aio-base
+FROM jsonbored/aio-base:s6-3.2.3.2@sha256:9de69e8bae1aafc57653274fcc2ae363b0de78c63875c4b1d2dd752f8b759937 AS aio-base
 
 FROM node:24-slim@sha256:879b21aec4a1ad820c27ccd565e7c7ed955f24b92e6694556154f251e4bdb240 AS ui-builder
 
@@ -22,9 +22,12 @@ ENV NEXT_PUBLIC_API_URL=/openmemory-api
 ENV NEXT_PUBLIC_USER_ID=default_user
 RUN pnpm build || npm run build
 
-# Qdrant v1.18.3. Qdrant reads storage written by the previous minor version only,
-# so this digest moves one minor version per release (1.17 -> 1.18 -> 1.19 ...).
-FROM qdrant/qdrant@sha256:0bd98fa7977f1e75694779359ca4e212822e5a71334e28421182f72f209d5286 AS qdrant-bin
+# Bundled Qdrant v1.20.2. Qdrant reads storage written by the previous minor version
+# only, so the image also carries every intermediate minor (v1.18.3, v1.19.2) and
+# /etc/mem0-aio/qdrant-step-upgrade.sh walks an older store through them on boot.
+FROM qdrant/qdrant@sha256:0bd98fa7977f1e75694779359ca4e212822e5a71334e28421182f72f209d5286 AS qdrant-1-18
+FROM qdrant/qdrant@sha256:b7b0444c4c351c970b98e90a6f89c2ee4287c65b44e52b4cb503fa5b2aa927ad AS qdrant-1-19
+FROM qdrant/qdrant@sha256:d277592721d2e3b73f9b797b53cf05e6a5bb2134f6d13fdbda4ca51782afbcac AS qdrant-bin
 
 FROM ubuntu:26.04@sha256:5e275723f82c67e387ba9e3c24baa0abdcb268917f276a0561c97bef9450d0b4 AS runtime-base
 COPY --from=qdrant-bin /etc/ssl/certs /etc/ssl/certs
@@ -94,6 +97,10 @@ ENV PATH="/opt/venv/bin:$PATH"
 COPY --from=qdrant-bin /qdrant/qdrant /usr/local/bin/qdrant
 COPY --from=qdrant-bin /qdrant/config /qdrant/config
 COPY --from=qdrant-bin /qdrant/static /qdrant/static
+COPY --from=qdrant-1-18 /qdrant/qdrant /usr/local/lib/mem0-aio/qdrant-1.18/qdrant
+COPY --from=qdrant-1-18 /qdrant/config /usr/local/lib/mem0-aio/qdrant-1.18/config
+COPY --from=qdrant-1-19 /qdrant/qdrant /usr/local/lib/mem0-aio/qdrant-1.19/qdrant
+COPY --from=qdrant-1-19 /qdrant/config /usr/local/lib/mem0-aio/qdrant-1.19/config
 
 # Install S6 Overlay
 # Shared, pinned s6-overlay from the fleet aio-base overlay.
@@ -149,6 +156,10 @@ ENV NEXT_PUBLIC_USER_ID=default_user
 ENV USER=default_user
 ENV MEM0_API_HOST=127.0.0.1
 ENV MEM0_MCP_HOST=127.0.0.1
+# Mem0's SDK reports usage to its PostHog unless told not to, and keeps its history
+# database under MEM0_DIR (default ~/.mem0, lost on every container recreate).
+ENV MEM0_TELEMETRY=False
+ENV MEM0_DIR=/mem0/storage/mem0
 ENV HOST="0.0.0.0"
 ENV PORT="3000"
 

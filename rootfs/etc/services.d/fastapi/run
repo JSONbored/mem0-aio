@@ -16,6 +16,14 @@ if ! mem0_uses_external_vector_store; then
     done
 fi
 
+# A blank template field means the SDK's own default, not an empty value: drop
+# every empty variable before the API reads its environment.
+while IFS= read -r name; do
+    if [[ -n ${name} ]]; then
+        unset "${name}"
+    fi
+done < <(/opt/venv/bin/python -c 'import os; print("\n".join(k for k, v in os.environ.items() if v == "" and k.isidentifier()))')
+
 cd /app/api
 # The full API listens on MEM0_API_HOST:8765 (loopback by default); MCP alone is
 # also served on MEM0_MCP_HOST:8766, from the same process.
