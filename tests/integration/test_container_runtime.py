@@ -110,6 +110,8 @@ def container(storage_volume: str):
         f"{api_port}:8765",
         "-e",
         "MEM0_API_HOST=0.0.0.0",
+        "-e",
+        "MEM0_MCP_HOST=0.0.0.0",
         "-p",
         f"{qdrant_port}:6333",
         "-p",

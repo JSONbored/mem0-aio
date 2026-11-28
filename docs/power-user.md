@@ -6,7 +6,7 @@
 
 - The Web UI is the primary published port.
 - The UI talks to the API through `/openmemory-api` by default.
-- MCP clients use port `8766`, which serves only the OpenMemory MCP routes under `/mcp/`: Streamable HTTP at `/mcp/<client>/http/<user_id>` and SSE at `/mcp/<client>/sse/<user_id>`. It listens on `0.0.0.0` inside the container (`MEM0_MCP_HOST`), so publishing the template's `MCP Port` is the only step. Any other path on it answers 404.
+- MCP clients use port `8766`, which serves only the OpenMemory MCP routes under `/mcp/`: Streamable HTTP at `/mcp/<client>/http/<user_id>` and SSE at `/mcp/<client>/sse/<user_id>`. It binds to `127.0.0.1` inside the container by default (`MEM0_MCP_HOST`); publish the template's `MCP Port` and set `MEM0_MCP_HOST=0.0.0.0` to reach it. Any other path on it answers 404.
 - Publish `8765` only if you want the full REST API from external clients. The API binds to `127.0.0.1` by default; set `MEM0_API_HOST=0.0.0.0` only when deliberately exposing that port behind your own access controls.
 - In the Unraid template, this is the `[Security] API Bind Address (MEM0_API_HOST)` field. If external clients cannot reach the API even though the container is healthy, confirm both the `API / MCP Port` mapping and this bind-address value.
 - Neither port adds authentication. Put whichever you publish behind the network control that decides who may reach it, such as a LAN-only mapping, a VPN, or a reverse proxy or tailnet service that admits only your MCP gateway.

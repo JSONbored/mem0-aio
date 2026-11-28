@@ -48,16 +48,16 @@ def http_scope(path: str, port: int | None) -> dict:
     return {"type": "http", "path": path, "server": server}
 
 
-def test_listeners_default_to_a_loopback_api_and_an_open_mcp_port() -> None:
-    defaults = [("127.0.0.1", 8765), ("0.0.0.0", 8766)]  # nosec B104
+def test_listeners_stay_on_loopback_until_configured() -> None:
+    defaults = [("127.0.0.1", 8765), ("127.0.0.1", 8766)]
 
     assert serve_api.listeners({}) == defaults  # nosec B101
     blank = {"MEM0_API_HOST": "", "MEM0_MCP_HOST": ""}
     assert serve_api.listeners(blank) == defaults  # nosec B101
-    swapped = {"MEM0_API_HOST": "0.0.0.0", "MEM0_MCP_HOST": "127.0.0.1"}  # nosec B104
-    assert serve_api.listeners(swapped) == [  # nosec B101
-        ("0.0.0.0", 8765),  # nosec B104
-        ("127.0.0.1", 8766),
+    published = {"MEM0_MCP_HOST": "0.0.0.0"}  # nosec B104
+    assert serve_api.listeners(published) == [  # nosec B101
+        ("127.0.0.1", 8765),
+        ("0.0.0.0", 8766),  # nosec B104
     ]
 
 

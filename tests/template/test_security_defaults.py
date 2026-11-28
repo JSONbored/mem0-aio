@@ -72,11 +72,12 @@ def test_mcp_only_port_is_offered_but_not_published_by_default() -> None:
     description = mcp_port.attrib["Description"]
     assert "/mcp/<client>/http/<user_id>" in description  # nosec B101
     assert "no authentication" in description  # nosec B101
+    assert "(MEM0_MCP_HOST) to 0.0.0.0" in description  # nosec B101
 
     mcp_bind = configs["[Security] MCP Bind Address (MEM0_MCP_HOST)"]
     assert mcp_bind.attrib["Target"] == "MEM0_MCP_HOST"  # nosec B101
-    assert mcp_bind.attrib["Default"] == "0.0.0.0"  # nosec B101,B104
-    assert mcp_bind.text == "0.0.0.0"  # nosec B101,B104
+    assert mcp_bind.attrib["Default"] == "127.0.0.1"  # nosec B101
+    assert mcp_bind.text == "127.0.0.1"  # nosec B101
     assert mcp_bind.attrib["Display"] == "advanced"  # nosec B101
 
 
@@ -89,11 +90,11 @@ def test_fastapi_binds_to_container_localhost_by_default() -> None:
     assert launcher in run_script  # nosec B101
     assert "uvicorn main:app" not in run_script  # nosec B101
     assert "ENV MEM0_API_HOST=127.0.0.1" in dockerfile  # nosec B101
-    assert "ENV MEM0_MCP_HOST=0.0.0.0" in dockerfile  # nosec B101
+    assert "ENV MEM0_MCP_HOST=127.0.0.1" in dockerfile  # nosec B101
     assert "EXPOSE 3000 6333 8766\n" in dockerfile  # nosec B101
     assert "8765" not in dockerfile.split("EXPOSE", 1)[1].splitlines()[0]  # nosec B101
     api_default = 'export MEM0_API_HOST="${MEM0_API_HOST:-127.0.0.1}"'
-    mcp_default = 'export MEM0_MCP_HOST="${MEM0_MCP_HOST:-0.0.0.0}"'
+    mcp_default = 'export MEM0_MCP_HOST="${MEM0_MCP_HOST:-127.0.0.1}"'
     assert api_default in bootstrap  # nosec B101
     assert mcp_default in bootstrap  # nosec B101
     assert "\tMEM0_MCP_HOST\n" in bootstrap  # nosec B101

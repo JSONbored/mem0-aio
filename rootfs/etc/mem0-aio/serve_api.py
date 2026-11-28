@@ -1,12 +1,13 @@
 """Run the OpenMemory API with a second listener that serves only MCP.
 
-The API keeps its listener on MEM0_API_HOST:8765 (127.0.0.1 by default), which the
-web UI proxies under /openmemory-api. A second listener on MEM0_MCP_HOST:8766 (all
-interfaces by default) answers only OpenMemory's MCP routes under /mcp/: Streamable
-HTTP at /mcp/<client>/http/<user_id>, and SSE at /mcp/<client>/sse/<user_id> with its
-/mcp/messages/ posts. Publishing 8766 hands MCP clients the memory tools without the
-REST, configuration and backup endpoints. One process serves both sockets, so MCP
-and the API share one memory client and one database engine.
+The API keeps its listener on MEM0_API_HOST:8765, which the web UI proxies under
+/openmemory-api. A second listener on MEM0_MCP_HOST:8766 answers only OpenMemory's MCP
+routes under /mcp/: Streamable HTTP at /mcp/<client>/http/<user_id>, and SSE at
+/mcp/<client>/sse/<user_id> with its /mcp/messages/ posts. Both bind 127.0.0.1 unless
+configured otherwise, so reaching either from outside the container is an operator's
+explicit choice, and publishing 8766 hands MCP clients the memory tools without the
+REST, configuration and backup endpoints. One process serves both sockets, so MCP and
+the API share one memory client and one database engine.
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ def listeners(environ: Mapping[str, str]) -> list[tuple[str, int]]:
     """The (host, port) pairs to bind: the full API first, then the MCP-only one."""
     return [
         (environ.get("MEM0_API_HOST") or "127.0.0.1", API_PORT),
-        (environ.get("MEM0_MCP_HOST") or "0.0.0.0", MCP_PORT),  # nosec B104
+        (environ.get("MEM0_MCP_HOST") or "127.0.0.1", MCP_PORT),
     ]
 
 

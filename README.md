@@ -12,7 +12,7 @@ The UI and API use the last source revision packaged by this project. Upstream r
 
 - OpenMemory web UI on port `3000`
 - OpenMemory API / MCP server on internal localhost port `8765`
-- OpenMemory MCP alone on port `8766` (Streamable HTTP and SSE), unpublished until you map it
+- OpenMemory MCP alone on port `8766` (Streamable HTTP and SSE), container-local until you publish it
 - Embedded Qdrant vector store
 - Persistent appdata storage for SQLite and Qdrant state
 - Upstream backup/export helper scripts bundled into the image
@@ -39,14 +39,19 @@ For normal Ollama installs, the wrapper now also auto-detects the embedding dime
 
 ## MCP Clients
 
-Port `8766` serves the OpenMemory MCP server and nothing else: every path outside `/mcp/` answers 404, so the REST API, provider configuration and backup endpoints stay off it. To use it, set the template's `MCP Port` to the host port you want, usually `8766`. Clients connect to:
+Port `8766` serves the OpenMemory MCP server and nothing else: every path outside `/mcp/` answers 404, so the REST API, provider configuration and backup endpoints stay off it. To use it, set two template values:
+
+1. `MCP Port` to the host port you want, usually `8766`.
+2. `[Security] MCP Bind Address (MEM0_MCP_HOST)` to `0.0.0.0`.
+
+Clients then connect to:
 
 - Streamable HTTP: `http://<host>:8766/mcp/<client>/http/<user_id>`
 - SSE: `http://<host>:8766/mcp/<client>/sse/<user_id>`
 
 `<user_id>` is the memory owner; use the container's `USER` value (default `default_user`) so the web UI shows the same memories. `<client>` names the calling app, which OpenMemory records per memory and lists under Apps, for example `claude` or `codex`.
 
-MCP has no authentication of its own, and its tools can read and delete every memory of that user. Publish the port only where something in front of it decides who may connect: a LAN-only mapping, a VPN, or a reverse proxy or tailnet service that admits only your MCP gateway. `MEM0_MCP_HOST` (default `0.0.0.0`) is its bind address inside the container; set it to `127.0.0.1` to keep MCP container-local.
+MCP has no authentication of its own, and its tools can read and delete every memory of that user. Publish the port only where something in front of it decides who may connect: a LAN-only mapping, a VPN, or a reverse proxy or tailnet service that admits only your MCP gateway. The default `MEM0_MCP_HOST=127.0.0.1` keeps it container-local, the same way `MEM0_API_HOST` keeps the full API, so publishing MCP is always a deliberate choice.
 
 ## Direct API Clients
 
@@ -78,7 +83,7 @@ The wrapper still defaults to the internal bundled storage path so new Unraid us
 ## Runtime Notes
 
 - As of `2026-04-17`, upstream Mem0 has a newer stable release than the original wrapper baseline; this repo is being moved to the current stable `v2.0.0` line rather than staying on the older `v1.0.x` line.
-- The direct API port is optional for normal browser use because the UI proxies to the API over the same published web port. By default, the API binds to `127.0.0.1` inside the container and is not published by the Unraid template; set `MEM0_API_HOST=0.0.0.0` only when intentionally publishing port `8765` behind your own network or reverse-proxy access controls. MCP clients need only the MCP-only port `8766`.
+- The direct API port is optional for normal browser use because the UI proxies to the API over the same published web port. By default, the API binds to `127.0.0.1` inside the container and is not published by the Unraid template; set `MEM0_API_HOST=0.0.0.0` only when intentionally publishing port `8765` behind your own network or reverse-proxy access controls. MCP clients use the MCP-only port `8766` instead.
 - The embedded Qdrant service is intentionally bundled because that is the critical first-boot dependency for the AIO path. External vector store support remains optional advanced configuration.
 - For authenticated external Qdrant, prefer `QDRANT_URL=http://qdrant:6333` plus `QDRANT_API_KEY` instead of only `QDRANT_HOST` and `QDRANT_PORT`.
 - Do not set `QDRANT_API_KEY` against the bundled Qdrant default. Use `QDRANT_URL` or an external `QDRANT_HOST` when Qdrant auth is enabled.
