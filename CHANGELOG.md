@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## v2.2.1-aio.2 - 2026-11-28
+
+### Features
+
+- Full Mem0 SDK parity, telemetry off, history kept, Qdrant 1.20 (#166)
+
 ## v2.2.1-aio.1 - 2026-11-28
 
 ### Features
