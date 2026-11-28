@@ -276,7 +276,9 @@ def backend_run_command(
             "DEFAULT_VECTORIZER_MODULE=none",
             "-e",
             "ENABLE_MODULES=",
-            "semitechnologies/weaviate:1.27.12",
+            "-e",
+            "CLUSTER_HOSTNAME=node1",
+            "semitechnologies/weaviate:1.41.0",
         ]
     if backend == "elasticsearch":
         return [

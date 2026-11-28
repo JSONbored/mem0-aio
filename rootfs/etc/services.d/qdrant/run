@@ -10,5 +10,8 @@ if mem0_uses_external_vector_store; then
     exec sleep infinity
 fi
 
+# Older images left storage from earlier Qdrant minors; step it up first.
+bash /etc/mem0-aio/qdrant-step-upgrade.sh
+
 cd /qdrant
 exec /usr/local/bin/qdrant

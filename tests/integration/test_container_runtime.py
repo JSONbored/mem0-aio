@@ -147,6 +147,18 @@ def test_happy_path_boot_and_restart(built_image: str) -> None:
                     "from google import genai",
                 ]
             )
+            sdk = run_command(
+                [
+                    "docker",
+                    "exec",
+                    name,
+                    "/opt/venv/bin/python",
+                    "-c",
+                    "import mem0.configs.base as b, mem0.memory.telemetry as t; "
+                    "print(b.mem0_dir, t.MEM0_TELEMETRY)",
+                ]
+            ).stdout.split()
+            assert sdk == ["/mem0/storage/mem0", "False"]  # nosec B101
             run_command(
                 [
                     "curl",
@@ -237,3 +249,85 @@ def test_competing_vector_store_config_exits(built_image: str) -> None:
         assert "redis pgvector qdrant" in output  # nosec B101
     finally:
         run_command(["docker", "rm", "-f", name], check=False)
+
+
+JUNE_IMAGE = "jsonbored/mem0-aio:v2.0.7-aio.1"  # bundled Qdrant 1.17.1
+
+
+def qdrant_json(port: int, path: str, method: str = "GET", body: str = "") -> dict:
+    command = ["curl", "-fsS", "-X", method, f"http://127.0.0.1:{port}{path}"]
+    if body:
+        command += ["-H", "Content-Type: application/json", "-d", body]
+    return json.loads(run_command(command).stdout)
+
+
+def wait_qdrant(name: str, port: int) -> None:
+    deadline = time.time() + 300
+    while time.time() < deadline:
+        if (
+            run_command(
+                ["curl", "-fsS", f"http://127.0.0.1:{port}/readyz"], check=False
+            ).returncode
+            == 0
+        ):
+            return
+        time.sleep(2)
+    raise AssertionError(f"{name}: Qdrant never became ready.\n{logs(name)}")
+
+
+def test_bundled_qdrant_store_steps_from_1_17_to_1_20(built_image: str) -> None:
+    with docker_volume("mem0-aio-qdrant-upgrade") as storage_volume:
+        old = f"mem0-aio-qdrant-1-17-{uuid.uuid4().hex[:10]}"
+        old_port = reserve_host_port()
+        run_command(
+            [
+                "docker",
+                "run",
+                "-d",
+                "--platform",
+                "linux/amd64",
+                "--name",
+                old,
+                "--entrypoint",
+                "/usr/local/bin/qdrant",
+                "-w",
+                "/qdrant",
+                "-p",
+                f"{old_port}:6333",
+                "-v",
+                f"{storage_volume}:/mem0/storage",
+                JUNE_IMAGE,
+            ]
+        )
+        try:
+            wait_qdrant(old, old_port)
+            version = qdrant_json(old_port, "/")["version"]
+            assert version.startswith("1.17."), version  # nosec B101
+            qdrant_json(
+                old_port,
+                "/collections/aio_upgrade",
+                "PUT",
+                '{"vectors": {"size": 4, "distance": "Cosine"}}',
+            )
+            qdrant_json(
+                old_port,
+                "/collections/aio_upgrade/points?wait=true",
+                "PUT",
+                '{"points": [{"id": 1, "vector": [0.1, 0.2, 0.3, 0.4],'
+                ' "payload": {"kept": "yes"}}]}',
+            )
+        finally:
+            run_command(["docker", "rm", "-f", old], check=False)
+
+        with container(storage_volume) as (name, ui_port, api_port, qdrant_port, _):
+            wait_for_ready(name, ui_port, api_port, qdrant_port)
+            version = qdrant_json(qdrant_port, "/")["version"]
+            assert version.startswith("1.20."), version  # nosec B101
+            point = qdrant_json(qdrant_port, "/collections/aio_upgrade/points/1")
+            assert point["result"]["payload"] == {"kept": "yes"}  # nosec B101
+            marker = run_command(
+                ["docker", "exec", name, "cat", "/mem0/storage/.aio-qdrant-version"]
+            ).stdout.strip()
+            assert marker == "1.20"  # nosec B101
+            assert "through 1.18" in logs(name)  # nosec B101
+            assert "through 1.19" in logs(name)  # nosec B101

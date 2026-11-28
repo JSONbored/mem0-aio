@@ -85,6 +85,10 @@ The wrapper still defaults to the internal bundled storage path so new Unraid us
 - As of `2026-04-17`, upstream Mem0 has a newer stable release than the original wrapper baseline; this repo is being moved to the current stable `v2.0.0` line rather than staying on the older `v1.0.x` line.
 - The direct API port is optional for normal browser use because the UI proxies to the API over the same published web port. By default, the API binds to `127.0.0.1` inside the container and is not published by the Unraid template; set `MEM0_API_HOST=0.0.0.0` only when intentionally publishing port `8765` behind your own network or reverse-proxy access controls. MCP clients use the MCP-only port `8766` instead.
 - The embedded Qdrant service is intentionally bundled because that is the critical first-boot dependency for the AIO path. External vector store support remains optional advanced configuration.
+- The bundled Qdrant is 1.20. Qdrant reads storage written by the previous minor version only, so the image also carries Qdrant 1.18 and 1.19 and walks an older store through each on first boot before starting 1.20; `/mem0/storage/.aio-qdrant-version` records how far it got. Back up `/mem0/storage` before the first boot of a new image.
+- Mem0's SDK telemetry is off by default (`MEM0_TELEMETRY=False`). Its history database lives in `MEM0_DIR=/mem0/storage/mem0`, so it survives container updates.
+- A blank template field means the SDK's own default: the API service drops empty variables before it starts.
+- External Weaviate needs 1.32 or later (weaviate-client 4.25+).
 - For authenticated external Qdrant, prefer `QDRANT_URL=http://qdrant:6333` plus `QDRANT_API_KEY` instead of only `QDRANT_HOST` and `QDRANT_PORT`.
 - Do not set `QDRANT_API_KEY` against the bundled Qdrant default. Use `QDRANT_URL` or an external `QDRANT_HOST` when Qdrant auth is enabled.
 - Native Ollama provider support expects the root Ollama URL such as `http://host.docker.internal:11434`, not an OpenAI-compatible `/v1` path.
