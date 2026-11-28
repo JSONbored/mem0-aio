@@ -516,7 +516,7 @@ index 1874957..c05fc8b 100644
 +redis==5.3.1
 +redisvl==0.26.0
 +chromadb
-+weaviate-client
++weaviate-client>=4,<4.25
 +elasticsearch>=8,<9
 +opensearch-py
 +faiss-cpu

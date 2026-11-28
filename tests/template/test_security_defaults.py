@@ -125,6 +125,7 @@ def test_openai_categorization_is_optional_for_local_provider_boot() -> None:
     assert "chromadb" in patcher  # nosec B101
     assert "faiss-cpu" in patcher  # nosec B101
     assert "elasticsearch>=8,<9" in patcher  # nosec B101
+    assert "weaviate-client>=4,<4.25" in patcher  # nosec B101
     assert "qdrant_is_external" in patcher  # nosec B101
     assert "Keep this precedence aligned" in patcher  # nosec B101
     assert "def _get_embedding_model_dims()" in patcher  # nosec B101
