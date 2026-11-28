@@ -44,6 +44,7 @@ def test_api_mcp_port_is_not_published_by_default() -> None:
 
     assert ("3000", "3000") in published_ports  # nosec B101
     assert ("8765", "8765") not in published_ports  # nosec B101
+    assert ("8766", "8766") not in published_ports  # nosec B101
 
     api_port = configs["API / MCP Port"]
     assert api_port.attrib["Display"] == "advanced"  # nosec B101
@@ -57,14 +58,45 @@ def test_api_mcp_port_is_not_published_by_default() -> None:
     assert api_bind.text == "127.0.0.1"  # nosec B101
 
 
+def test_mcp_only_port_is_offered_but_not_published_by_default() -> None:
+    configs = _template_configs()
+
+    mcp_port = configs["MCP Port"]
+    assert mcp_port.attrib["Target"] == "8766"  # nosec B101
+    assert mcp_port.attrib["Type"] == "Port"  # nosec B101
+    assert mcp_port.attrib["Mode"] == "tcp"  # nosec B101
+    assert mcp_port.attrib["Display"] == "always"  # nosec B101
+    assert mcp_port.attrib["Required"] == "false"  # nosec B101
+    assert mcp_port.attrib["Default"] == ""  # nosec B101
+    assert (mcp_port.text or "") == ""  # nosec B101
+    description = mcp_port.attrib["Description"]
+    assert "/mcp/<client>/http/<user_id>" in description  # nosec B101
+    assert "no authentication" in description  # nosec B101
+
+    mcp_bind = configs["[Security] MCP Bind Address (MEM0_MCP_HOST)"]
+    assert mcp_bind.attrib["Target"] == "MEM0_MCP_HOST"  # nosec B101
+    assert mcp_bind.attrib["Default"] == "0.0.0.0"  # nosec B101,B104
+    assert mcp_bind.text == "0.0.0.0"  # nosec B101,B104
+    assert mcp_bind.attrib["Display"] == "advanced"  # nosec B101
+
+
 def test_fastapi_binds_to_container_localhost_by_default() -> None:
     run_script = (REPO_ROOT / "rootfs/etc/services.d/fastapi/run").read_text()
+    bootstrap = (REPO_ROOT / "rootfs/etc/cont-init.d/01-bootstrap.sh").read_text()
     dockerfile = (REPO_ROOT / "Dockerfile").read_text()
 
-    assert '--host "${MEM0_API_HOST:-127.0.0.1}"' in run_script  # nosec B101
+    launcher = "exec /opt/venv/bin/python /etc/mem0-aio/serve_api.py"
+    assert launcher in run_script  # nosec B101
+    assert "uvicorn main:app" not in run_script  # nosec B101
     assert "ENV MEM0_API_HOST=127.0.0.1" in dockerfile  # nosec B101
-    assert "EXPOSE 3000 6333" in dockerfile  # nosec B101
-    assert "EXPOSE 3000 8765 6333" not in dockerfile  # nosec B101
+    assert "ENV MEM0_MCP_HOST=0.0.0.0" in dockerfile  # nosec B101
+    assert "EXPOSE 3000 6333 8766\n" in dockerfile  # nosec B101
+    assert "8765" not in dockerfile.split("EXPOSE", 1)[1].splitlines()[0]  # nosec B101
+    api_default = 'export MEM0_API_HOST="${MEM0_API_HOST:-127.0.0.1}"'
+    mcp_default = 'export MEM0_MCP_HOST="${MEM0_MCP_HOST:-0.0.0.0}"'
+    assert api_default in bootstrap  # nosec B101
+    assert mcp_default in bootstrap  # nosec B101
+    assert "\tMEM0_MCP_HOST\n" in bootstrap  # nosec B101
 
 
 def test_provider_auto_sentinel_is_unset_before_runtime_env_persistence() -> None:

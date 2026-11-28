@@ -17,4 +17,6 @@ if ! mem0_uses_external_vector_store; then
 fi
 
 cd /app/api
-exec uvicorn main:app --host "${MEM0_API_HOST:-127.0.0.1}" --port 8765
+# The full API listens on MEM0_API_HOST:8765 (loopback by default); MCP alone is
+# also served on MEM0_MCP_HOST:8766, from the same process.
+exec /opt/venv/bin/python /etc/mem0-aio/serve_api.py

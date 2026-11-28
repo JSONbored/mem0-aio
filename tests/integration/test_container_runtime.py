@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import time
 import uuid
 from contextlib import contextmanager
@@ -16,10 +17,44 @@ from tests.helpers import (
 
 pytestmark = pytest.mark.integration
 
+MCP_TOOLS = {
+    "add_memories",
+    "search_memory",
+    "list_memories",
+    "delete_memories",
+    "delete_all_memories",
+}
+
 
 def logs(name: str) -> str:
     result = run_command(["docker", "logs", name], check=False)
     return result.stdout + result.stderr
+
+
+def mcp_post(mcp_port: int, payload: dict) -> dict:
+    """One Streamable HTTP MCP request; stateless OpenMemory answers in JSON."""
+    result = run_command(
+        [
+            "curl",
+            "-fsS",
+            "-X",
+            "POST",
+            "-H",
+            "Content-Type: application/json",
+            "-H",
+            "Accept: application/json, text/event-stream",
+            "-d",
+            json.dumps(payload),
+            f"http://127.0.0.1:{mcp_port}/mcp/pytest/http/default_user",
+        ]
+    )
+    return json.loads(result.stdout)
+
+
+def http_status(url: str) -> str:
+    return run_command(
+        ["curl", "-sS", "-o", "/dev/null", "-w", "%{http_code}", url]
+    ).stdout
 
 
 def wait_for_ready(name: str, ui_port: int, api_port: int, qdrant_port: int) -> None:
@@ -60,6 +95,7 @@ def container(storage_volume: str):
     ui_port = reserve_host_port()
     api_port = reserve_host_port()
     qdrant_port = reserve_host_port()
+    mcp_port = reserve_host_port()
     command = [
         "docker",
         "run",
@@ -76,20 +112,28 @@ def container(storage_volume: str):
         "MEM0_API_HOST=0.0.0.0",
         "-p",
         f"{qdrant_port}:6333",
+        "-p",
+        f"{mcp_port}:8766",
         "-v",
         f"{storage_volume}:/mem0/storage",
         IMAGE_TAG,
     ]
     run_command(command)
     try:
-        yield name, ui_port, api_port, qdrant_port
+        yield name, ui_port, api_port, qdrant_port, mcp_port
     finally:
         run_command(["docker", "rm", "-f", name], check=False)
 
 
 def test_happy_path_boot_and_restart(built_image: str) -> None:
     with docker_volume("mem0-aio-storage") as storage_volume:
-        with container(storage_volume) as (name, ui_port, api_port, qdrant_port):
+        with container(storage_volume) as (
+            name,
+            ui_port,
+            api_port,
+            qdrant_port,
+            mcp_port,
+        ):
             wait_for_ready(name, ui_port, api_port, qdrant_port)
             run_command(
                 [
@@ -126,6 +170,31 @@ def test_happy_path_boot_and_restart(built_image: str) -> None:
                 ]
             ).stdout
             assert memory_proxy_status == "422"  # nosec B101
+
+            initialized = mcp_post(
+                mcp_port,
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": {
+                        "protocolVersion": "2025-03-26",
+                        "capabilities": {},
+                        "clientInfo": {"name": "pytest", "version": "0"},
+                    },
+                },
+            )
+            server_info = initialized["result"]["serverInfo"]
+            assert server_info["name"] == "mem0-mcp-server"  # nosec B101
+            listed = mcp_post(
+                mcp_port,
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+            )
+            tools = {tool["name"] for tool in listed["result"]["tools"]}
+            assert MCP_TOOLS <= tools  # nosec B101
+            for path in ("/api/v1/config/", "/api/v1/memories/", "/docs"):
+                status = http_status(f"http://127.0.0.1:{mcp_port}{path}")
+                assert status == "404", path  # nosec B101
             assert container_path_exists(
                 name, "/mem0/storage/openmemory.db"
             )  # nosec B101

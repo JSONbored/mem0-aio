@@ -11,6 +11,7 @@ export USER="${USER:-default_user}"
 export NEXT_PUBLIC_USER_ID="${NEXT_PUBLIC_USER_ID:-${USER}}"
 export NEXT_PUBLIC_API_URL="${NEXT_PUBLIC_API_URL:-/openmemory-api}"
 export MEM0_API_HOST="${MEM0_API_HOST:-127.0.0.1}"
+export MEM0_MCP_HOST="${MEM0_MCP_HOST:-0.0.0.0}"
 export DATABASE_URL="${DATABASE_URL:-sqlite:////mem0/storage/openmemory.db}"
 export QDRANT_HOST="${QDRANT_HOST:-127.0.0.1}"
 export QDRANT_PORT="${QDRANT_PORT:-6333}"
@@ -37,6 +38,7 @@ runtime_env_vars=(
 	NEXT_PUBLIC_USER_ID
 	NEXT_PUBLIC_API_URL
 	MEM0_API_HOST
+	MEM0_MCP_HOST
 	DATABASE_URL
 	QDRANT_URL
 	QDRANT_HOST

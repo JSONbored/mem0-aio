@@ -146,14 +146,16 @@ ENV NEXT_PUBLIC_API_URL=/openmemory-api
 ENV NEXT_PUBLIC_USER_ID=default_user
 ENV USER=default_user
 ENV MEM0_API_HOST=127.0.0.1
+ENV MEM0_MCP_HOST=0.0.0.0
 ENV HOST="0.0.0.0"
 ENV PORT="3000"
 
 # Volumes
 VOLUME ["/mem0/storage"]
 
-# Expose ports: UI (3000), Qdrant (6333). The MCP/API service binds to localhost by default.
-EXPOSE 3000 6333
+# Expose ports: UI (3000), Qdrant (6333) and MCP alone (8766). The full API (8765)
+# binds to localhost by default; 8766 serves only its /mcp/ routes.
+EXPOSE 3000 6333 8766
 
 ENV S6_CMD_WAIT_FOR_SERVICES_MAXTIME=300000
 ENV S6_BEHAVIOUR_IF_STAGE2_FAILS=2
