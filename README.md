@@ -2,7 +2,7 @@
 
 ![mem0-aio](https://socialify.git.ci/JSONbored/mem0-aio/image?custom_description=Unraid+CA+AIO+template+and+Docker+image+for+Mem0+%28OpenMemory%29%2C+an+AI+memory+retention+layer.&custom_language=Dockerfile&description=1&font=Raleway&forks=1&issues=1&language=1&logo=https%3A%2F%2Favatars.githubusercontent.com%2Fu%2F137054526%3Fs%3D200%26v%3D4&name=1&owner=1&pattern=Circuit+Board&pulls=1&stargazers=1&theme=Light)
 
-An Unraid-first, single-container deployment of [Mem0 OpenMemory](https://github.com/mem0ai/mem0/tree/158e9111cbb8b116b83ff5ce486252709b01e192/openmemory) for people who want the easiest reliable self-hosted install without manually wiring a separate vector database on day one.
+An Unraid-first, single-container deployment of [Mem0 OpenMemory](https://github.com/mem0ai/mem0/tree/1dcee153b96b396e5f2d77d148fe605c26f4449e/openmemory) for people who want the easiest reliable self-hosted install without manually wiring a separate vector database on day one.
 
 `mem0-aio` keeps the critical first-boot dependency bundled: Qdrant plus persistent local storage. The wrapper is opinionated for a predictable beginner install, but it does not hide the real tradeoffs: OpenMemory still needs a valid model/provider configuration to do useful work, external vector backends and hosted model endpoints still need operator knowledge, and exposing the direct MCP/API port is a deliberate security decision rather than a default requirement.
 
@@ -12,6 +12,7 @@ The UI and API use the last source revision packaged by this project. Upstream r
 
 - OpenMemory web UI on port `3000`
 - OpenMemory API / MCP server on internal localhost port `8765`
+- OpenMemory MCP alone on port `8766` (Streamable HTTP and SSE), container-local until you publish it
 - Embedded Qdrant vector store
 - Persistent appdata storage for SQLite and Qdrant state
 - Upstream backup/export helper scripts bundled into the image
@@ -36,16 +37,32 @@ When `OLLAMA_BASE_URL` is set and you do not explicitly override `LLM_PROVIDER` 
 
 For normal Ollama installs, the wrapper now also auto-detects the embedding dimension it needs for Qdrant. If you use a custom embedder and auto-detection cannot determine the size, set `EMBEDDER_DIMENSIONS` explicitly in Advanced View.
 
-## Direct API / MCP Clients
+## MCP Clients
 
-The web UI works without publishing the direct OpenMemory API / MCP port because the UI proxies API traffic through the same published web port. Direct MCP clients, agents, or tools that connect to port `8765` need two Advanced View settings:
+Port `8766` serves the OpenMemory MCP server and nothing else: every path outside `/mcp/` answers 404, so the REST API, provider configuration and backup endpoints stay off it. To use it, set two template values:
+
+1. `MCP Port` to the host port you want, usually `8766`.
+2. `[Security] MCP Bind Address (MEM0_MCP_HOST)` to `0.0.0.0`.
+
+Clients then connect to:
+
+- Streamable HTTP: `http://<host>:8766/mcp/<client>/http/<user_id>`
+- SSE: `http://<host>:8766/mcp/<client>/sse/<user_id>`
+
+`<user_id>` is the memory owner; use the container's `USER` value (default `default_user`) so the web UI shows the same memories. `<client>` names the calling app, which OpenMemory records per memory and lists under Apps, for example `claude` or `codex`.
+
+MCP has no authentication of its own, and its tools can read and delete every memory of that user. Publish the port only where something in front of it decides who may connect: a LAN-only mapping, a VPN, or a reverse proxy or tailnet service that admits only your MCP gateway. The default `MEM0_MCP_HOST=127.0.0.1` keeps it container-local, the same way `MEM0_API_HOST` keeps the full API, so publishing MCP is always a deliberate choice.
+
+## Direct API Clients
+
+The web UI works without publishing the direct OpenMemory API port because the UI proxies API traffic through the same published web port. Clients that need the full REST API on port `8765` need two Advanced View settings:
 
 1. Set `API / MCP Port` to the host port you want to publish, usually `8765`.
 2. Set `[Security] API Bind Address (MEM0_API_HOST)` to `0.0.0.0`.
 
 The default `MEM0_API_HOST=127.0.0.1` is intentional. It keeps the direct API / MCP service reachable only inside the container for normal UI-only installs, which avoids exposing an unauthenticated memory API and model/provider configuration surface by accident.
 
-If the container is healthy but external MCP clients cannot connect, check both the host port mapping and `MEM0_API_HOST` first. Leave `MEM0_API_HOST` on `127.0.0.1` unless you deliberately publish port `8765` behind your own LAN, firewall, VPN, or reverse-proxy controls.
+If the container is healthy but external API clients cannot connect, check both the host port mapping and `MEM0_API_HOST` first. Leave `MEM0_API_HOST` on `127.0.0.1` unless you deliberately publish port `8765` behind your own LAN, firewall, VPN, or reverse-proxy controls.
 
 ## Power User Surface
 
@@ -66,7 +83,7 @@ The wrapper still defaults to the internal bundled storage path so new Unraid us
 ## Runtime Notes
 
 - As of `2026-04-17`, upstream Mem0 has a newer stable release than the original wrapper baseline; this repo is being moved to the current stable `v2.0.0` line rather than staying on the older `v1.0.x` line.
-- The direct API / MCP port is optional for normal browser use because the UI proxies to the API over the same published web port. By default, the API binds to `127.0.0.1` inside the container and is not published by the Unraid template; set `MEM0_API_HOST=0.0.0.0` only when intentionally publishing port `8765` behind your own network or reverse-proxy access controls.
+- The direct API port is optional for normal browser use because the UI proxies to the API over the same published web port. By default, the API binds to `127.0.0.1` inside the container and is not published by the Unraid template; set `MEM0_API_HOST=0.0.0.0` only when intentionally publishing port `8765` behind your own network or reverse-proxy access controls. MCP clients use the MCP-only port `8766` instead.
 - The embedded Qdrant service is intentionally bundled because that is the critical first-boot dependency for the AIO path. External vector store support remains optional advanced configuration.
 - For authenticated external Qdrant, prefer `QDRANT_URL=http://qdrant:6333` plus `QDRANT_API_KEY` instead of only `QDRANT_HOST` and `QDRANT_PORT`.
 - Do not set `QDRANT_API_KEY` against the bundled Qdrant default. Use `QDRANT_URL` or an external `QDRANT_HOST` when Qdrant auth is enabled.

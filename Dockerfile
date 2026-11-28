@@ -22,7 +22,9 @@ ENV NEXT_PUBLIC_API_URL=/openmemory-api
 ENV NEXT_PUBLIC_USER_ID=default_user
 RUN pnpm build || npm run build
 
-FROM qdrant/qdrant@sha256:94728574965d17c6485dd361aa3c0818b325b9016dac5ea6afec7b4b2700865f AS qdrant-bin
+# Qdrant v1.18.3. Qdrant reads storage written by the previous minor version only,
+# so this digest moves one minor version per release (1.17 -> 1.18 -> 1.19 ...).
+FROM qdrant/qdrant@sha256:0bd98fa7977f1e75694779359ca4e212822e5a71334e28421182f72f209d5286 AS qdrant-bin
 
 FROM ubuntu:26.04@sha256:5e275723f82c67e387ba9e3c24baa0abdcb268917f276a0561c97bef9450d0b4 AS runtime-base
 COPY --from=qdrant-bin /etc/ssl/certs /etc/ssl/certs
@@ -146,14 +148,16 @@ ENV NEXT_PUBLIC_API_URL=/openmemory-api
 ENV NEXT_PUBLIC_USER_ID=default_user
 ENV USER=default_user
 ENV MEM0_API_HOST=127.0.0.1
+ENV MEM0_MCP_HOST=127.0.0.1
 ENV HOST="0.0.0.0"
 ENV PORT="3000"
 
 # Volumes
 VOLUME ["/mem0/storage"]
 
-# Expose ports: UI (3000), Qdrant (6333). The MCP/API service binds to localhost by default.
-EXPOSE 3000 6333
+# Expose ports: UI (3000), Qdrant (6333) and MCP alone (8766). The full API (8765) and
+# the MCP listener bind to localhost by default; 8766 serves only its /mcp/ routes.
+EXPOSE 3000 6333 8766
 
 ENV S6_CMD_WAIT_FOR_SERVICES_MAXTIME=300000
 ENV S6_BEHAVIOUR_IF_STAGE2_FAILS=2
