@@ -2,7 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
-## v2.2.1-aio.1 - 2026-11-24
+## v2.2.1-aio.1 - 2026-11-28
+
+### Features
+
+- Serve OpenMemory MCP alone on port 8766
 
 ### Fixes
 
@@ -11,6 +15,16 @@ All notable changes to this project will be documented in this file.
 - Use the supported FastMCP release for OpenMemory
 
 - Match Redis client libraries to the Mem0 2.2.1 provider
+
+- Package the last upstream OpenMemory source
+
+- Keep the MCP listener on loopback until MEM0_MCP_HOST opens it
+
+- Keep weaviate-client below 4.25 so Weaviate 1.27+ still connects
+
+### Maintenance
+
+- Step the bundled Qdrant to 1.18.3
 
 ### Other Changes
 
