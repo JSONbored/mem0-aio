@@ -18,11 +18,6 @@ step_minors=(1.18 1.19)
 step_root="/usr/local/lib/mem0-aio"
 step_port=6339
 
-minor_number() {
-	local minor="${1#1.}"
-	printf '%s' "${minor%%.*}"
-}
-
 run_step() {
 	local minor="$1"
 	local dir="${step_root}/qdrant-${minor}"
@@ -56,7 +51,13 @@ run_step() {
 	return 1
 }
 
-if [[ ! -d "${storage}/collections" ]] || [[ -z "$(ls -A "${storage}/collections" 2>/dev/null)" ]]; then
+collections=()
+if [[ -d "${storage}/collections" ]]; then
+	shopt -s nullglob dotglob
+	collections=("${storage}/collections"/*)
+	shopt -u nullglob dotglob
+fi
+if ((${#collections[@]} == 0)); then
 	printf '%s\n' "${current_minor}" >"${marker}"
 	exit 0
 fi
@@ -66,7 +67,7 @@ if [[ ! ${reached} =~ ^1\.[0-9]+$ ]]; then
 	reached="1.17"
 fi
 for minor in "${step_minors[@]}"; do
-	if (("$(minor_number "${minor}")" <= "$(minor_number "${reached}")")); then
+	if ((${minor#1.} <= ${reached#1.})); then
 		continue
 	fi
 	run_step "${minor}"
