@@ -12,7 +12,9 @@ import pytest
 
 from tests.conftest import API_SOURCE, REPO_ROOT
 
-UPSTREAM_SOURCE_APP = REPO_ROOT / "openmemory/openmemory/ui/components/shared/source-app.tsx"
+UPSTREAM_SOURCE_APP = (
+    REPO_ROOT / "openmemory/openmemory/ui/components/shared/source-app.tsx"
+)
 OVERLAY_SOURCE_APP = REPO_ROOT / "docker/ui/source-app.tsx"
 APP_KEY = re.compile(r"^  ([a-z][a-z0-9_]*): \{$", re.MULTILINE)
 
@@ -82,7 +84,9 @@ def patched_categorization(tmp_path: Path):
     """Apply the API patch to the pinned upstream source and return its categorization.py."""
     _require_submodule()
     if shutil.which("patch") is None:
-        pytest.fail("The 'patch' tool is required to apply docker/patches/openmemory-api.patch.")
+        pytest.fail(
+            "The 'patch' tool is required to apply docker/patches/openmemory-api.patch."
+        )
     api = tmp_path / "api"
     shutil.copytree(API_SOURCE, api)
     with (REPO_ROOT / "docker/patches/openmemory-api.patch").open("rb") as patch_file:
@@ -111,19 +115,28 @@ def _load(path: Path, monkeypatch: pytest.MonkeyPatch, memory_client, openai_key
     stubs = {
         "pydantic": types.SimpleNamespace(BaseModel=BaseModel),
         "dotenv": types.SimpleNamespace(load_dotenv=lambda: None),
-        "openai": types.SimpleNamespace(OpenAI=lambda: pytest.fail("OpenAI must not be used")),
+        "openai": types.SimpleNamespace(
+            OpenAI=lambda: pytest.fail("OpenAI must not be used")
+        ),
         "tenacity": types.SimpleNamespace(
             retry=retry, stop_after_attempt=lambda n: n, wait_exponential=lambda **k: k
         ),
-        "app.utils.prompts": types.SimpleNamespace(MEMORY_CATEGORIZATION_PROMPT="categorize"),
+        "app.utils.prompts": types.SimpleNamespace(
+            MEMORY_CATEGORIZATION_PROMPT="categorize"
+        ),
     }
     memory_module = types.ModuleType("app.utils.memory")
     memory_module._memory_client = memory_client
     memory_module.get_memory_client = lambda: memory_client
     app_utils = types.ModuleType("app.utils")
     app_utils.memory = memory_module
-    stubs.update({"app": types.ModuleType("app"), "app.utils": app_utils,
-                  "app.utils.memory": memory_module})
+    stubs.update(
+        {
+            "app": types.ModuleType("app"),
+            "app.utils": app_utils,
+            "app.utils.memory": memory_module,
+        }
+    )
     for name, module in stubs.items():
         monkeypatch.setitem(sys.modules, name, module)
     for key in ("OPENAI_API_KEY", "OPENAI_ADMIN_KEY"):
@@ -150,8 +163,12 @@ class _LLM:
 def test_categories_come_from_the_configured_llm(
     patched_categorization: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    llm = _LLM('<think>work it out</think>```json\n{"categories": ["Work", " Projects ", ""]}\n```')
-    module = _load(patched_categorization, monkeypatch, types.SimpleNamespace(llm=llm), False)
+    llm = _LLM(
+        '<think>work it out</think>```json\n{"categories": ["Work", " Projects ", ""]}\n```'
+    )
+    module = _load(
+        patched_categorization, monkeypatch, types.SimpleNamespace(llm=llm), False
+    )
 
     categories = module.get_categories_for_memory("ship the release")
     assert categories == ["work", "projects"]  # nosec B101
@@ -171,7 +188,9 @@ def test_an_unreadable_reply_fails_instead_of_storing_nothing(
     patched_categorization: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     llm = _LLM("I would file this under work.")
-    module = _load(patched_categorization, monkeypatch, types.SimpleNamespace(llm=llm), True)
+    module = _load(
+        patched_categorization, monkeypatch, types.SimpleNamespace(llm=llm), True
+    )
 
     with pytest.raises(ValueError, match="no JSON object"):
         module.get_categories_for_memory("anything")
