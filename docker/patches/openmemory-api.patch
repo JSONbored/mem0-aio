@@ -19,7 +19,7 @@ index 4ab4eaa..ba70a48 100644
  SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
  
 diff --git a/a/app/mcp_server.py b/b/app/mcp_server.py
-index 70aa523..2eb9e0e 100644
+index 70aa523..dfa8edd 100644
 --- a/a/app/mcp_server.py
 +++ b/b/app/mcp_server.py
 @@ -51,6 +51,24 @@ def get_memory_client_safe():
@@ -69,6 +69,20 @@ index 70aa523..2eb9e0e 100644
              filtered_memories = []
  
              # Filter memories based on permissions
+@@ -506,6 +525,13 @@ async def handle_streamable_http(request: Request):
+     to FastAPI — otherwise FastAPI would also try to send its own response,
+     causing a "double-response" bug.
+     """
++    if request.method == "GET":
++        # mem0-aio: a stateless server keeps no stream for server-initiated messages, and this handler
++        # buffers the transport's whole answer before replying, so a GET (which opens that stream)
++        # would never answer at all and a strict client waiting on it would hang. The spec's answer
++        # for a server that offers no such stream is 405.
++        return Response(status_code=405, headers={"Allow": "POST, DELETE"})
++
+     uid = request.path_params.get("user_id")
+     user_token = user_id_var.set(uid or "")
+     client_name = request.path_params.get("client_name")
 diff --git a/a/app/routers/config.py b/b/app/routers/config.py
 index d55cf78..b37eea1 100644
 --- a/a/app/routers/config.py

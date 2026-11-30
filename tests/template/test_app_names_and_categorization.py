@@ -153,7 +153,8 @@ def test_categories_come_from_the_configured_llm(
     llm = _LLM('<think>work it out</think>```json\n{"categories": ["Work", " Projects ", ""]}\n```')
     module = _load(patched_categorization, monkeypatch, types.SimpleNamespace(llm=llm), False)
 
-    assert module.get_categories_for_memory("ship the release") == ["work", "projects"]  # nosec B101
+    categories = module.get_categories_for_memory("ship the release")
+    assert categories == ["work", "projects"]  # nosec B101
     assert llm.calls[0]["response_format"] == {"type": "json_object"}  # nosec B101
     assert llm.calls[0]["messages"][1]["content"] == "ship the release"  # nosec B101
 
@@ -174,3 +175,11 @@ def test_an_unreadable_reply_fails_instead_of_storing_nothing(
 
     with pytest.raises(ValueError, match="no JSON object"):
         module.get_categories_for_memory("anything")
+
+
+def test_stateless_mcp_route_answers_get_with_405() -> None:
+    patcher = (REPO_ROOT / "docker/patches/openmemory-api.patch").read_text()
+
+    assert '+    if request.method == "GET":' in patcher  # nosec B101
+    answer = 'return Response(status_code=405, headers={"Allow": "POST, DELETE"})'
+    assert f"+        {answer}" in patcher  # nosec B101
