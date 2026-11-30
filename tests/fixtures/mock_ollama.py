@@ -6,6 +6,18 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 EMBEDDING_DIMENSIONS = 768
 
 
+def _asks_for_categories(body: dict[str, object]) -> bool:
+    messages = body.get("messages")
+    if not isinstance(messages, list):
+        return False
+    return any(
+        isinstance(message, dict)
+        and message.get("role") == "system"
+        and "categor" in str(message.get("content", "")).lower()
+        for message in messages
+    )
+
+
 class Handler(BaseHTTPRequestHandler):
     def _write_json(self, payload: dict[str, object], status: int = 200) -> None:
         body = json.dumps(payload).encode()
@@ -71,13 +83,18 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if self.path in {"/api/chat", "/v1/chat/completions"}:
+            content = "ok"
+            if _asks_for_categories(body):
+                # Memory categorization wants a JSON category list, as a real model
+                # answers it.
+                content = json.dumps({"categories": ["testing"]})
             self._write_json(
                 {
-                    "message": {"role": "assistant", "content": "ok"},
+                    "message": {"role": "assistant", "content": content},
                     "choices": [
                         {
                             "index": 0,
-                            "message": {"role": "assistant", "content": "ok"},
+                            "message": {"role": "assistant", "content": content},
                             "finish_reason": "stop",
                         }
                     ],
