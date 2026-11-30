@@ -17,6 +17,8 @@ RUN pnpm install --frozen-lockfile || npm install
 COPY openmemory/openmemory/ui/ ./
 # Route browser traffic back through the single published UI port.
 COPY docker/next.config.mjs /build/ui/next.config.mjs
+# Show every app under its own name instead of "Default" for clients the upstream UI does not list.
+COPY docker/ui/source-app.tsx /build/ui/components/shared/source-app.tsx
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV NEXT_PUBLIC_API_URL=/openmemory-api
 ENV NEXT_PUBLIC_USER_ID=default_user

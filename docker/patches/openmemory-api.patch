@@ -5,7 +5,7 @@ index 4ab4eaa..ba70a48 100644
 @@ -11,10 +11,14 @@ DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./openmemory.db")
  if not DATABASE_URL:
      raise RuntimeError("DATABASE_URL is not set in environment")
-
+ 
 +engine_kwargs = {}
 +if DATABASE_URL.startswith("sqlite"):
 +    engine_kwargs["connect_args"] = {"check_same_thread": False}
@@ -17,16 +17,15 @@ index 4ab4eaa..ba70a48 100644
 +    **engine_kwargs,
  )
  SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-
+ 
 diff --git a/a/app/mcp_server.py b/b/app/mcp_server.py
-index 70aa523..ca10029 100644
+index 70aa523..dfa8edd 100644
 --- a/a/app/mcp_server.py
 +++ b/b/app/mcp_server.py
-@@ -40,6 +40,24 @@ def get_memory_client_safe():
-     except Exception as e:
+@@ -51,6 +51,24 @@ def get_memory_client_safe():
          logging.warning(f"Failed to get memory client: {e}")
          return None
-+
+ 
 +def refresh_vector_store_if_supported(memory_client):
 +    """Refresh backends with eventual-consistency indexes before MCP search."""
 +    vector_store = getattr(memory_client, "vector_store", None)
@@ -44,38 +43,52 @@ index 70aa523..ca10029 100644
 +        refresh(index=collection_name)
 +    except Exception as e:
 +        logging.debug(f"Skipping vector store refresh before search: {e}")
-
++
  # Context variables for user_id and client_name
  user_id_var: contextvars.ContextVar[str] = contextvars.ContextVar("user_id")
+ client_name_var: contextvars.ContextVar[str] = contextvars.ContextVar("client_name")
 @@ -176,10 +194,11 @@ async def search_memory(query: str) -> str:
-
+ 
              embeddings = memory_client.embedding_model.embed(query, "search")
-
+ 
 +            refresh_vector_store_if_supported(memory_client)
              hits = memory_client.vector_store.search(
-                 query=query,
-                 vectors=embeddings,
--                limit=10,
+                 query=query, 
+                 vectors=embeddings, 
+-                limit=10, 
 +                top_k=10,
                  filters=filters,
              )
-
+ 
 @@ -245,7 +264,7 @@ async def list_memories() -> str:
              user, app = get_user_and_app(db, user_id=uid, app_id=client_name)
-
+ 
              # Get all memories
 -            memories = memory_client.get_all(user_id=uid)
 +            memories = memory_client.get_all(filters={"user_id": uid})
              filtered_memories = []
-
+ 
              # Filter memories based on permissions
-
+@@ -506,6 +525,13 @@ async def handle_streamable_http(request: Request):
+     to FastAPI — otherwise FastAPI would also try to send its own response,
+     causing a "double-response" bug.
+     """
++    if request.method == "GET":
++        # mem0-aio: a stateless server keeps no stream for server-initiated messages, and this handler
++        # buffers the transport's whole answer before replying, so a GET (which opens that stream)
++        # would never answer at all and a strict client waiting on it would hang. The spec's answer
++        # for a server that offers no such stream is 405.
++        return Response(status_code=405, headers={"Allow": "POST, DELETE"})
++
+     uid = request.path_params.get("user_id")
+     user_token = user_id_var.set(uid or "")
+     client_name = request.path_params.get("client_name")
 diff --git a/a/app/routers/config.py b/b/app/routers/config.py
 index d55cf78..b37eea1 100644
 --- a/a/app/routers/config.py
 +++ b/b/app/routers/config.py
 @@ -2,7 +2,7 @@ from typing import Any, Dict, Optional
-
+ 
  from app.database import get_db
  from app.models import Config as ConfigModel
 -from app.utils.memory import reset_memory_client
@@ -85,7 +98,7 @@ index d55cf78..b37eea1 100644
  from sqlalchemy.orm import Session
 @@ -47,29 +47,16 @@ class ConfigSchema(BaseModel):
      mem0: Optional[Mem0Config] = None
-
+ 
  def get_default_configuration():
 -    """Get the default configuration with sensible defaults for LLM and embedder."""
 +    """Get the default configuration with wrapper environment defaults."""
@@ -117,7 +130,7 @@ index d55cf78..b37eea1 100644
 +            "vector_store": mem0_config.get("vector_store")
          }
      }
-
+ 
 diff --git a/a/app/schemas.py b/b/app/schemas.py
 index fd47b64..85e3826 100644
 --- a/a/app/schemas.py
@@ -125,16 +138,16 @@ index fd47b64..85e3826 100644
 @@ -2,7 +2,7 @@ from datetime import datetime
  from typing import List, Optional
  from uuid import UUID
-
+ 
 -from pydantic import BaseModel, ConfigDict, Field, validator
 +from pydantic import BaseModel, ConfigDict, Field, field_validator
-
-
+ 
+ 
  class MemoryBase(BaseModel):
 @@ -51,7 +51,8 @@ class MemoryResponse(BaseModel):
      categories: List[str]
      metadata_: Optional[dict] = None
-
+ 
 -    @validator('created_at', pre=True)
 +    @field_validator('created_at', mode='before')
 +    @classmethod
@@ -142,18 +155,22 @@ index fd47b64..85e3826 100644
          if isinstance(v, datetime):
              return int(v.timestamp())
 diff --git a/a/app/utils/categorization.py b/b/app/utils/categorization.py
-index e20c400..adcb6f4 100644
+index e20c400..bd2fab5 100644
 --- a/a/app/utils/categorization.py
 +++ b/b/app/utils/categorization.py
-@@ -1,4 +1,5 @@
+@@ -1,5 +1,8 @@
++import json
  import logging
+-from typing import List
 +import os
- from typing import List
-
++import re
++from typing import List, Optional
+ 
  from app.utils.prompts import MEMORY_CATEGORIZATION_PROMPT
-@@ -8,7 +9,18 @@ from pydantic import BaseModel
+ from dotenv import load_dotenv
+@@ -8,23 +11,78 @@ from pydantic import BaseModel
  from tenacity import retry, stop_after_attempt, wait_exponential
-
+ 
  load_dotenv()
 -openai_client = OpenAI()
 +openai_client = None
@@ -168,24 +185,64 @@ index e20c400..adcb6f4 100644
 +        return None
 +    openai_client = OpenAI()
 +    return openai_client
-
-
+ 
+ 
  class MemoryCategories(BaseModel):
-@@ -17,14 +29,19 @@ class MemoryCategories(BaseModel):
-
+     categories: List[str]
+ 
+ 
++def _configured_llm():
++    """Return the LLM the memory client already uses, whatever its provider.
++
++    Categorization then works with the same Ollama, OpenAI-compatible or hosted
++    model the user configured, instead of requiring an OpenAI key for gpt-4o-mini.
++    """
++    try:
++        from app.utils import memory as memory_module
++
++        # Reuse the client that just stored the memory; build one only if none exists yet.
++        client = memory_module._memory_client or memory_module.get_memory_client()
++    except Exception as e:
++        logging.warning(f"[WARN] Memory client unavailable for categorization: {e}")
++        return None
++    return getattr(client, "llm", None) if client is not None else None
++
++
++def _parse_categories(content) -> List[str]:
++    """Read {"categories": [...]} from a model reply, tolerating fences and reasoning text."""
++    if isinstance(content, dict):
++        content = content.get("content") or json.dumps(content)
++    text = re.sub(r"<think>.*?</think>", "", str(content or ""), flags=re.DOTALL).strip()
++    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text).strip()
++    start, end = text.find("{"), text.rfind("}")
++    if start == -1 or end <= start:
++        raise ValueError("no JSON object in the categorization reply")
++    parsed = MemoryCategories.model_validate(json.loads(text[start:end + 1]))
++    return [cat.strip().lower() for cat in parsed.categories if isinstance(cat, str) and cat.strip()]
++
++
++def _categorize_with_configured_llm(llm, messages) -> Optional[List[str]]:
++    response = llm.generate_response(messages=messages, response_format={"type": "json_object"})
++    return _parse_categories(response)
++
++
  @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=4, max=15))
  def get_categories_for_memory(memory: str) -> List[str]:
 +    completion = None
      try:
-+        client = _get_openai_client()
-+        if client is None:
-+            return []
-+
          messages = [
              {"role": "system", "content": MEMORY_CATEGORIZATION_PROMPT},
              {"role": "user", "content": memory}
          ]
-
+ 
++        llm = _configured_llm()
++        if llm is not None:
++            return _categorize_with_configured_llm(llm, messages)
++
++        client = _get_openai_client()
++        if client is None:
++            return []
++
          # Let OpenAI handle the pydantic parsing directly
 -        completion = openai_client.beta.chat.completions.parse(
 +        completion = client.beta.chat.completions.parse(
@@ -193,27 +250,27 @@ index e20c400..adcb6f4 100644
              messages=messages,
              response_format=MemoryCategories,
 diff --git a/a/app/utils/memory.py b/b/app/utils/memory.py
-index 7afce59..9973b0a 100644
+index 7afce59..bb0e5e2 100644
 --- a/a/app/utils/memory.py
 +++ b/b/app/utils/memory.py
 @@ -57,17 +57,17 @@ def _get_docker_host_url():
      if custom_host:
          print(f"Using custom Ollama host from OLLAMA_HOST: {custom_host}")
          return custom_host.replace('http://', '').replace('https://', '').split(':')[0]
--
+-    
 +
      # Check if we're running inside Docker
      if not os.path.exists('/.dockerenv'):
          # Not in Docker, return localhost as-is
          return "localhost"
--
+-    
 +
      print("Detected Docker environment, adjusting host URL for Ollama...")
--
+-    
 +
      # Try different host resolution strategies
      host_candidates = []
--
+-    
 +
      # 1. host.docker.internal (works on Docker Desktop for Mac/Windows)
      try:
@@ -222,7 +279,7 @@ index 7afce59..9973b0a 100644
          print("Found host.docker.internal")
      except socket.gaierror:
          pass
--
+-    
 +
      # 2. Docker bridge gateway (typically 172.17.0.1 on Linux)
      try:
@@ -231,25 +288,25 @@ index 7afce59..9973b0a 100644
                      break
      except (FileNotFoundError, IndexError, ValueError):
          pass
--
+-    
 +
      # 3. Fallback to common Docker bridge IP
      if not host_candidates:
          host_candidates.append('172.17.0.1')
          print("Using fallback Docker bridge IP: 172.17.0.1")
--
+-    
 +
      # Return the first available candidate
      return host_candidates[0]
-
+ 
 @@ -107,9 +107,9 @@ def _fix_ollama_urls(config_section):
      """
      if not config_section or "config" not in config_section:
          return config_section
--
+-    
 +
      ollama_config = config_section["config"]
--
+-    
 +
      # Set default ollama_base_url if not provided
      if "ollama_base_url" not in ollama_config:
@@ -258,15 +315,15 @@ index 7afce59..9973b0a 100644
                  new_url = url.replace("localhost", docker_host).replace("127.0.0.1", docker_host)
                  ollama_config["ollama_base_url"] = new_url
                  print(f"Adjusted Ollama URL from {url} to {new_url}")
--
+-    
 +
      return config_section
-
-
+ 
+ 
 @@ -206,6 +206,28 @@ _EMBEDDER_CONFIG_FACTORIES = {
  }
-
-
+ 
+ 
 +def _get_embedding_model_dims():
 +    explicit_dims = os.environ.get("EMBEDDER_DIMENSIONS")
 +    if explicit_dims:
@@ -308,7 +365,7 @@ index 7afce59..9973b0a 100644
          "collection_name": "openmemory",
          "host": "mem0_store",
      }
--
+-    
 -    # Check for different vector store configurations based on environment variables
 +
 +    # Keep this precedence aligned with mem0-aio's shell validation helper.
@@ -338,7 +395,7 @@ index 7afce59..9973b0a 100644
          milvus_host = os.environ.get('MILVUS_HOST')
          milvus_port = int(os.environ.get('MILVUS_PORT'))
          milvus_url = f"http://{milvus_host}:{milvus_port}"
--
+-        
          vector_store_config = {
              "collection_name": "openmemory",
              "url": milvus_url,
@@ -356,7 +413,7 @@ index 7afce59..9973b0a 100644
 -        elasticsearch_port = int(os.environ.get('ELASTICSEARCH_PORT'))
 -        # Use http:// scheme since we're not using SSL
 -        full_host = f"http://{elasticsearch_host}"
--
+-        
 +        elasticsearch_password = os.environ.get('ELASTICSEARCH_PASSWORD')
 +        if not elasticsearch_password:
 +            raise RuntimeError("ELASTICSEARCH_PASSWORD is required when Elasticsearch vector store is selected.")
@@ -402,7 +459,7 @@ index 7afce59..9973b0a 100644
 +            "host": qdrant_host,
 +            "port": int(qdrant_port),
          })
--
+-    
 -    print(f"Auto-detected vector store: {vector_store_provider} with config: {vector_store_config}")
 +        if qdrant_is_external:
 +            if os.environ.get("QDRANT_URL"):
@@ -424,38 +481,38 @@ index 7afce59..9973b0a 100644
 +
 +    print(f"Auto-detected vector store: {vector_store_provider}")
 +
-
+ 
      # Detect LLM provider from environment variables
      llm_provider = os.environ.get('LLM_PROVIDER', 'openai').lower()
 @@ -419,26 +458,26 @@ def get_memory_client(custom_instructions: str = None):
      try:
          # Start with default configuration
          config = get_default_memory_config()
--
+-        
 +
          # Variable to track custom instructions
          db_custom_instructions = None
--
+-        
 +
          # Load configuration from database
          try:
              db = SessionLocal()
              db_config = db.query(ConfigModel).filter(ConfigModel.key == "main").first()
--
+-            
 +
              if db_config:
                  json_config = db_config.value
--
+-                
 +
                  # Extract custom instructions from openmemory settings
                  if "openmemory" in json_config and "custom_instructions" in json_config["openmemory"]:
                      db_custom_instructions = json_config["openmemory"]["custom_instructions"]
--
+-                
 +
                  # Override defaults with configurations from the database
                  if "mem0" in json_config:
                      mem0_config = json_config["mem0"]
--
+-                    
 +
                      # Update LLM configuration if available
                      if "llm" in mem0_config and mem0_config["llm"] is not None:
@@ -464,19 +521,19 @@ index 7afce59..9973b0a 100644
                          config["vector_store"] = mem0_config["vector_store"]
              else:
                  print("No configuration found in database, using defaults")
--
+-                    
 +
              db.close()
--
+-                            
 +
          except Exception as e:
              print(f"Warning: Error loading configuration from database: {e}")
              print("Using default configuration")
 @@ -477,7 +516,7 @@ def get_memory_client(custom_instructions: str = None):
-
+ 
          # Check if config has changed by comparing hashes
          current_config_hash = _get_config_hash(config)
--
+-        
 +
          # Only reinitialize if config changed or client doesn't exist
          if _memory_client is None or _config_hash != current_config_hash:
@@ -485,27 +542,18 @@ index 7afce59..9973b0a 100644
                  _memory_client = None
                  _config_hash = None
                  return None
--
+-        
 +
          return _memory_client
--
+-        
 +
      except Exception as e:
          print(f"Warning: Exception occurred while initializing memory client: {e}")
          print("Server will continue running with limited memory functionality")
 diff --git a/a/requirements.txt b/b/requirements.txt
-index 1874957..c05fc8b 100644
+index d30e43b..b91d34b 100644
 --- a/a/requirements.txt
 +++ b/b/requirements.txt
-@@ -7,7 +7,7 @@ psycopg2-binary>=2.9.0
- python-multipart>=0.0.27
- urllib3>=2.7.0
- fastapi-pagination>=0.12.0
--mem0ai>=0.1.92
-+mem0ai>=0.1.92
- openai>=1.40.0
- mcp[cli]>=1.25.4
- starlette>=0.40.0
 @@ -17,4 +17,11 @@ httpx>=0.24.0
  pytest-cov>=4.0.0
  tenacity==9.1.2

@@ -8,6 +8,12 @@ const nextConfig = {
     ignoreBuildErrors: true,
   },
   skipTrailingSlashRedirect: true,
+  experimental: {
+    // MCP and API calls reach the API through these rewrites. Adding a memory waits on the
+    // configured LLM (fact extraction, then categorization), which a local model can take
+    // minutes to answer; Next's 30 s default proxy timeout cut those calls off mid-request.
+    proxyTimeout: 600000,
+  },
   images: {
     unoptimized: true,
   },

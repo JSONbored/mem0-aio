@@ -88,6 +88,9 @@ The wrapper still defaults to the internal bundled storage path so new Unraid us
 - The bundled Qdrant is 1.20. Qdrant reads storage written by the previous minor version only, so the image also carries Qdrant 1.18 and 1.19 and walks an older store through each on first boot before starting 1.20; `/mem0/storage/.aio-qdrant-version` records how far it got. Back up `/mem0/storage` before the first boot of a new image.
 - Mem0's SDK telemetry is off by default (`MEM0_TELEMETRY=False`). Its history database lives in `MEM0_DIR=/mem0/storage/mem0`, so it survives container updates.
 - A blank template field means the SDK's own default: the API service drops empty variables before it starts.
+- Memory categories come from the LLM you configured (Ollama, an OpenAI-compatible endpoint or a hosted provider) instead of a fixed OpenAI `gpt-4o-mini`. Each new or updated memory costs one extra call to that model. With no LLM configured and no `OPENAI_API_KEY`, memories stay uncategorized.
+- The UI shows every client under its own app name, for example `claude-code` as "Claude Code", instead of "Default" for clients upstream does not list. A name that extends a known client (`claude-code`) borrows that client's icon.
+- Requests through the web port's `/openmemory-api` proxy may run for up to 10 minutes, because adding a memory waits on the LLM and a local model can take minutes under load.
 - External Weaviate needs 1.32 or later (weaviate-client 4.25+).
 - For authenticated external Qdrant, prefer `QDRANT_URL=http://qdrant:6333` plus `QDRANT_API_KEY` instead of only `QDRANT_HOST` and `QDRANT_PORT`.
 - Do not set `QDRANT_API_KEY` against the bundled Qdrant default. Use `QDRANT_URL` or an external `QDRANT_HOST` when Qdrant auth is enabled.

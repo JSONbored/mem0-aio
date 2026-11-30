@@ -206,6 +206,26 @@ def test_happy_path_boot_and_restart(built_image: str) -> None:
             )
             tools = {tool["name"] for tool in listed["result"]["tools"]}
             assert MCP_TOOLS <= tools  # nosec B101
+            # Stateless OpenMemory keeps no stream for server-initiated messages, so the optional
+            # GET answers 405 at once (MCP spec) instead of holding the request with no reply,
+            # which stalled strict clients that open that stream after initializing.
+            get_stream = run_command(
+                [
+                    "curl",
+                    "-sS",
+                    "--max-time",
+                    "10",
+                    "-o",
+                    "/dev/null",
+                    "-w",
+                    "%{http_code}",
+                    "-H",
+                    "Accept: text/event-stream",
+                    f"http://127.0.0.1:{mcp_port}/mcp/pytest/http/default_user",
+                ],
+                check=False,
+            ).stdout
+            assert get_stream == "405"  # nosec B101
             for path in ("/api/v1/config/", "/api/v1/memories/", "/docs"):
                 status = http_status(f"http://127.0.0.1:{mcp_port}{path}")
                 assert status == "404", path  # nosec B101
