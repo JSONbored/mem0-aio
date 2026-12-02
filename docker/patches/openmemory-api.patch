@@ -1,14 +1,17 @@
 diff --git a/a/app/database.py b/b/app/database.py
-index 4ab4eaa..ba70a48 100644
+index 4ab4eaa..7c09b74 100644
 --- a/a/app/database.py
 +++ b/b/app/database.py
-@@ -11,10 +11,14 @@ DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./openmemory.db")
+@@ -11,10 +11,17 @@ DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./openmemory.db")
  if not DATABASE_URL:
      raise RuntimeError("DATABASE_URL is not set in environment")
  
 +engine_kwargs = {}
 +if DATABASE_URL.startswith("sqlite"):
-+    engine_kwargs["connect_args"] = {"check_same_thread": False}
++    # mem0-aio: the MCP tools run in worker threads, and a memory insert holds SQLite's write lock while
++    # its after_insert hook asks the LLM for categories, so a concurrent writer waits for that lock for as
++    # long as the LLM takes (as long as the UI proxy waits) instead of failing at pysqlite's 5 s default.
++    engine_kwargs["connect_args"] = {"check_same_thread": False, "timeout": 300}
 +
  # SQLAlchemy engine & session
  engine = create_engine(
@@ -19,10 +22,18 @@ index 4ab4eaa..ba70a48 100644
  SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
  
 diff --git a/a/app/mcp_server.py b/b/app/mcp_server.py
-index 70aa523..dfa8edd 100644
+index 70aa523..653f643 100644
 --- a/a/app/mcp_server.py
 +++ b/b/app/mcp_server.py
-@@ -51,6 +51,24 @@ def get_memory_client_safe():
+@@ -15,6 +15,7 @@ Key features:
+ - Environment variable parsing for API keys
+ """
+ 
++import asyncio
+ import contextvars
+ import datetime
+ import json
+@@ -51,6 +52,24 @@ def get_memory_client_safe():
          logging.warning(f"Failed to get memory client: {e}")
          return None
  
@@ -47,7 +58,37 @@ index 70aa523..dfa8edd 100644
  # Context variables for user_id and client_name
  user_id_var: contextvars.ContextVar[str] = contextvars.ContextVar("user_id")
  client_name_var: contextvars.ContextVar[str] = contextvars.ContextVar("client_name")
-@@ -176,10 +194,11 @@ async def search_memory(query: str) -> str:
+@@ -63,9 +82,14 @@ sse = SseServerTransport("/mcp/messages/")
+ 
+ @mcp.tool(description="Add a new memory. This method is called everytime the user informs anything about themselves, their preferences, or anything that has any relevant information which can be useful in the future conversation. This can also be called when the user asks you to remember something. Set infer to False to store the memory verbatim without LLM fact extraction.")
+ async def add_memories(text: str, infer: bool = True) -> str:
+-    uid = user_id_var.get(None)
+-    client_name = client_name_var.get(None)
++    # mem0-aio: every tool body is synchronous (LLM fact extraction, embeddings, the vector store and
++    # SQLAlchemy), and one event loop serves the API, the MCP listener and the UI proxy, so it runs in a
++    # worker thread; run on the loop, one add_memories held every other client's request, even an
++    # initialize, for as long as the local LLM took. The context is read here and passed in.
++    return await asyncio.to_thread(_add_memories, user_id_var.get(None), client_name_var.get(None), text, infer)
++
+ 
++def _add_memories(uid: str | None, client_name: str | None, text: str, infer: bool) -> str:
+     if not uid:
+         return "Error: user_id not provided"
+     if not client_name:
+@@ -148,8 +172,10 @@ async def add_memories(text: str, infer: bool = True) -> str:
+ 
+ @mcp.tool(description="Search through stored memories. This method is called EVERYTIME the user asks anything.")
+ async def search_memory(query: str) -> str:
+-    uid = user_id_var.get(None)
+-    client_name = client_name_var.get(None)
++    return await asyncio.to_thread(_search_memory, user_id_var.get(None), client_name_var.get(None), query)
++
++
++def _search_memory(uid: str | None, client_name: str | None, query: str) -> str:
+     if not uid:
+         return "Error: user_id not provided"
+     if not client_name:
+@@ -176,10 +202,11 @@ async def search_memory(query: str) -> str:
  
              embeddings = memory_client.embedding_model.embed(query, "search")
  
@@ -60,7 +101,20 @@ index 70aa523..dfa8edd 100644
                  filters=filters,
              )
  
-@@ -245,7 +264,7 @@ async def list_memories() -> str:
+@@ -226,8 +253,10 @@ async def search_memory(query: str) -> str:
+ 
+ @mcp.tool(description="List all memories in the user's memory")
+ async def list_memories() -> str:
+-    uid = user_id_var.get(None)
+-    client_name = client_name_var.get(None)
++    return await asyncio.to_thread(_list_memories, user_id_var.get(None), client_name_var.get(None))
++
++
++def _list_memories(uid: str | None, client_name: str | None) -> str:
+     if not uid:
+         return "Error: user_id not provided"
+     if not client_name:
+@@ -245,7 +274,7 @@ async def list_memories() -> str:
              user, app = get_user_and_app(db, user_id=uid, app_id=client_name)
  
              # Get all memories
@@ -69,7 +123,33 @@ index 70aa523..dfa8edd 100644
              filtered_memories = []
  
              # Filter memories based on permissions
-@@ -506,6 +525,13 @@ async def handle_streamable_http(request: Request):
+@@ -295,8 +324,10 @@ async def list_memories() -> str:
+ 
+ @mcp.tool(description="Delete specific memories by their IDs")
+ async def delete_memories(memory_ids: list[str]) -> str:
+-    uid = user_id_var.get(None)
+-    client_name = client_name_var.get(None)
++    return await asyncio.to_thread(_delete_memories, user_id_var.get(None), client_name_var.get(None), memory_ids)
++
++
++def _delete_memories(uid: str | None, client_name: str | None, memory_ids: list[str]) -> str:
+     if not uid:
+         return "Error: user_id not provided"
+     if not client_name:
+@@ -369,8 +400,10 @@ async def delete_memories(memory_ids: list[str]) -> str:
+ 
+ @mcp.tool(description="Delete all memories in the user's memory")
+ async def delete_all_memories() -> str:
+-    uid = user_id_var.get(None)
+-    client_name = client_name_var.get(None)
++    return await asyncio.to_thread(_delete_all_memories, user_id_var.get(None), client_name_var.get(None))
++
++
++def _delete_all_memories(uid: str | None, client_name: str | None) -> str:
+     if not uid:
+         return "Error: user_id not provided"
+     if not client_name:
+@@ -506,6 +539,13 @@ async def handle_streamable_http(request: Request):
      to FastAPI — otherwise FastAPI would also try to send its own response,
      causing a "double-response" bug.
      """
@@ -250,10 +330,28 @@ index e20c400..bd2fab5 100644
              messages=messages,
              response_format=MemoryCategories,
 diff --git a/a/app/utils/memory.py b/b/app/utils/memory.py
-index 7afce59..bb0e5e2 100644
+index 7afce59..a04ba82 100644
 --- a/a/app/utils/memory.py
 +++ b/b/app/utils/memory.py
-@@ -57,17 +57,17 @@ def _get_docker_host_url():
+@@ -31,6 +31,7 @@ import hashlib
+ import json
+ import os
+ import socket
++import threading
+ 
+ from app.database import SessionLocal
+ from app.models import Config as ConfigModel
+@@ -39,6 +40,9 @@ from mem0 import Memory
+ 
+ _memory_client = None
+ _config_hash = None
++# mem0-aio: the MCP tools run in worker threads, so two can reach the lazy init at once; one builds the
++# client and the others wait for it instead of each building its own.
++_memory_client_lock = threading.Lock()
+ 
+ 
+ def _get_config_hash(config_dict):
+@@ -57,17 +61,17 @@ def _get_docker_host_url():
      if custom_host:
          print(f"Using custom Ollama host from OLLAMA_HOST: {custom_host}")
          return custom_host.replace('http://', '').replace('https://', '').split(':')[0]
@@ -275,7 +373,7 @@ index 7afce59..bb0e5e2 100644
      # 1. host.docker.internal (works on Docker Desktop for Mac/Windows)
      try:
          socket.gethostbyname('host.docker.internal')
-@@ -75,7 +75,7 @@ def _get_docker_host_url():
+@@ -75,7 +79,7 @@ def _get_docker_host_url():
          print("Found host.docker.internal")
      except socket.gaierror:
          pass
@@ -284,7 +382,7 @@ index 7afce59..bb0e5e2 100644
      # 2. Docker bridge gateway (typically 172.17.0.1 on Linux)
      try:
          with open('/proc/net/route', 'r') as f:
-@@ -89,12 +89,12 @@ def _get_docker_host_url():
+@@ -89,12 +93,12 @@ def _get_docker_host_url():
                      break
      except (FileNotFoundError, IndexError, ValueError):
          pass
@@ -299,7 +397,7 @@ index 7afce59..bb0e5e2 100644
      # Return the first available candidate
      return host_candidates[0]
  
-@@ -107,9 +107,9 @@ def _fix_ollama_urls(config_section):
+@@ -107,9 +111,9 @@ def _fix_ollama_urls(config_section):
      """
      if not config_section or "config" not in config_section:
          return config_section
@@ -311,7 +409,7 @@ index 7afce59..bb0e5e2 100644
      # Set default ollama_base_url if not provided
      if "ollama_base_url" not in ollama_config:
          ollama_config["ollama_base_url"] = "http://host.docker.internal:11434"
-@@ -122,7 +122,7 @@ def _fix_ollama_urls(config_section):
+@@ -122,15 +126,16 @@ def _fix_ollama_urls(config_section):
                  new_url = url.replace("localhost", docker_host).replace("127.0.0.1", docker_host)
                  ollama_config["ollama_base_url"] = new_url
                  print(f"Adjusted Ollama URL from {url} to {new_url}")
@@ -320,7 +418,18 @@ index 7afce59..bb0e5e2 100644
      return config_section
  
  
-@@ -206,6 +206,28 @@ _EMBEDDER_CONFIG_FACTORIES = {
+ def reset_memory_client():
+     """Reset the global memory client to force reinitialization with new config."""
+     global _memory_client, _config_hash
+-    _memory_client = None
+-    _config_hash = None
++    with _memory_client_lock:
++        _memory_client = None
++        _config_hash = None
+ 
+ 
+ # --- LLM provider config factories ---
+@@ -206,6 +211,28 @@ _EMBEDDER_CONFIG_FACTORIES = {
  }
  
  
@@ -349,7 +458,7 @@ index 7afce59..bb0e5e2 100644
  def _create_embedder_config(provider, model, api_key, base_url, ollama_base_url, llm_base_url):
      """Build embedder config using registered provider factory or generic fallback."""
      factory = _EMBEDDER_CONFIG_FACTORIES.get(provider)
-@@ -227,27 +249,28 @@ def _create_embedder_config(provider, model, api_key, base_url, ollama_base_url,
+@@ -227,27 +254,28 @@ def _create_embedder_config(provider, model, api_key, base_url, ollama_base_url,
  def get_default_memory_config():
      """Get default memory client configuration with sensible defaults."""
      # Detect vector store based on environment variables
@@ -387,7 +496,7 @@ index 7afce59..bb0e5e2 100644
          cluster_url = os.environ.get('WEAVIATE_CLUSTER_URL')
          if not cluster_url:
              weaviate_host = os.environ.get('WEAVIATE_HOST')
-@@ -274,58 +297,74 @@ def get_default_memory_config():
+@@ -274,58 +302,74 @@ def get_default_memory_config():
          })
      elif os.environ.get('MILVUS_HOST') and os.environ.get('MILVUS_PORT'):
          vector_store_provider = "milvus"
@@ -484,7 +593,7 @@ index 7afce59..bb0e5e2 100644
  
      # Detect LLM provider from environment variables
      llm_provider = os.environ.get('LLM_PROVIDER', 'openai').lower()
-@@ -419,26 +458,26 @@ def get_memory_client(custom_instructions: str = None):
+@@ -419,26 +463,26 @@ def get_memory_client(custom_instructions: str = None):
      try:
          # Start with default configuration
          config = get_default_memory_config()
@@ -517,7 +626,7 @@ index 7afce59..bb0e5e2 100644
                      # Update LLM configuration if available
                      if "llm" in mem0_config and mem0_config["llm"] is not None:
                          config["llm"] = mem0_config["llm"]
-@@ -451,9 +490,9 @@ def get_memory_client(custom_instructions: str = None):
+@@ -451,9 +495,9 @@ def get_memory_client(custom_instructions: str = None):
                          config["vector_store"] = mem0_config["vector_store"]
              else:
                  print("No configuration found in database, using defaults")
@@ -529,23 +638,43 @@ index 7afce59..bb0e5e2 100644
          except Exception as e:
              print(f"Warning: Error loading configuration from database: {e}")
              print("Using default configuration")
-@@ -477,7 +516,7 @@ def get_memory_client(custom_instructions: str = None):
+@@ -477,23 +521,24 @@ def get_memory_client(custom_instructions: str = None):
  
          # Check if config has changed by comparing hashes
          current_config_hash = _get_config_hash(config)
 -        
 +
          # Only reinitialize if config changed or client doesn't exist
-         if _memory_client is None or _config_hash != current_config_hash:
-             print(f"Initializing memory client with config hash: {current_config_hash}")
-@@ -491,9 +530,9 @@ def get_memory_client(custom_instructions: str = None):
-                 _memory_client = None
-                 _config_hash = None
-                 return None
+-        if _memory_client is None or _config_hash != current_config_hash:
+-            print(f"Initializing memory client with config hash: {current_config_hash}")
+-            try:
+-                _memory_client = Memory.from_config(config_dict=config)
+-                _config_hash = current_config_hash
+-                print("Memory client initialized successfully")
+-            except Exception as init_error:
+-                print(f"Warning: Failed to initialize memory client: {init_error}")
+-                print("Server will continue running with limited memory functionality")
+-                _memory_client = None
+-                _config_hash = None
+-                return None
 -        
+-        return _memory_client
+-        
++        with _memory_client_lock:
++            if _memory_client is None or _config_hash != current_config_hash:
++                print(f"Initializing memory client with config hash: {current_config_hash}")
++                try:
++                    _memory_client = Memory.from_config(config_dict=config)
++                    _config_hash = current_config_hash
++                    print("Memory client initialized successfully")
++                except Exception as init_error:
++                    print(f"Warning: Failed to initialize memory client: {init_error}")
++                    print("Server will continue running with limited memory functionality")
++                    _memory_client = None
++                    _config_hash = None
++                    return None
 +
-         return _memory_client
--        
++            return _memory_client
 +
      except Exception as e:
          print(f"Warning: Exception occurred while initializing memory client: {e}")
