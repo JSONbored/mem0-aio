@@ -341,3 +341,37 @@ def test_concurrent_first_calls_build_one_memory_client(
     assert len(clients) == 4  # nosec B101
     assert all(client is clients[0] for client in clients)  # nosec B101
     assert isinstance(clients[0], Memory)  # nosec B101
+
+
+def test_sqlite_writers_wait_out_a_categorization_instead_of_failing(
+    patched_api: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engines: list[tuple[str, dict]] = []
+
+    def create_engine(url, **kwargs):
+        engines.append((url, kwargs))
+        return object()
+
+    stubs = {
+        "dotenv": types.SimpleNamespace(load_dotenv=lambda: None),
+        "sqlalchemy": types.SimpleNamespace(create_engine=create_engine),
+        "sqlalchemy.orm": types.SimpleNamespace(
+            declarative_base=lambda: object, sessionmaker=lambda **kwargs: object
+        ),
+    }
+    for name, stub in stubs.items():
+        monkeypatch.setitem(sys.modules, name, stub)
+
+    for url in ("sqlite:////mem0/storage/openmemory.db", "postgresql://db/mem0"):
+        monkeypatch.setenv("DATABASE_URL", url)
+        spec = importlib.util.spec_from_file_location(
+            "patched_database", patched_api / "app/database.py"
+        )
+        spec.loader.exec_module(importlib.util.module_from_spec(spec))
+
+    (sqlite_url, sqlite_kwargs), (pg_url, pg_kwargs) = engines
+    connect_args = sqlite_kwargs["connect_args"]
+    assert connect_args["check_same_thread"] is False  # nosec B101
+    # pysqlite's 5 s default would fail a writer behind one local-LLM categorization.
+    assert connect_args["timeout"] >= 300  # nosec B101
+    assert pg_kwargs == {}  # nosec B101

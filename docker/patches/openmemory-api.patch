@@ -1,14 +1,17 @@
 diff --git a/a/app/database.py b/b/app/database.py
-index 4ab4eaa..ba70a48 100644
+index 4ab4eaa..7c09b74 100644
 --- a/a/app/database.py
 +++ b/b/app/database.py
-@@ -11,10 +11,14 @@ DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./openmemory.db")
+@@ -11,10 +11,17 @@ DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./openmemory.db")
  if not DATABASE_URL:
      raise RuntimeError("DATABASE_URL is not set in environment")
  
 +engine_kwargs = {}
 +if DATABASE_URL.startswith("sqlite"):
-+    engine_kwargs["connect_args"] = {"check_same_thread": False}
++    # mem0-aio: the MCP tools run in worker threads, and a memory insert holds SQLite's write lock while
++    # its after_insert hook asks the LLM for categories, so a concurrent writer waits for that lock for as
++    # long as the LLM takes (as long as the UI proxy waits) instead of failing at pysqlite's 5 s default.
++    engine_kwargs["connect_args"] = {"check_same_thread": False, "timeout": 300}
 +
  # SQLAlchemy engine & session
  engine = create_engine(
