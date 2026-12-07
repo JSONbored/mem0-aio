@@ -3,7 +3,7 @@
 # checkov:skip=CKV_DOCKER_9: package versions are resolved with apt-cache madison before apt-get install
 FROM jsonbored/aio-base:s6-3.2.3.2@sha256:9de69e8bae1aafc57653274fcc2ae363b0de78c63875c4b1d2dd752f8b759937 AS aio-base
 
-FROM node:24-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS ui-builder
+FROM node:24-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS ui-builder
 
 # Enable corepack for pnpm
 RUN corepack enable
@@ -31,7 +31,7 @@ FROM qdrant/qdrant@sha256:0bd98fa7977f1e75694779359ca4e212822e5a71334e28421182f7
 FROM qdrant/qdrant@sha256:b7b0444c4c351c970b98e90a6f89c2ee4287c65b44e52b4cb503fa5b2aa927ad AS qdrant-1-19
 FROM qdrant/qdrant@sha256:d277592721d2e3b73f9b797b53cf05e6a5bb2134f6d13fdbda4ca51782afbcac AS qdrant-bin
 
-FROM ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db AS runtime-base
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS runtime-base
 COPY --from=qdrant-bin /etc/ssl/certs /etc/ssl/certs
 COPY --from=qdrant-bin /etc/ca-certificates.conf /etc/ca-certificates.conf
 COPY --from=qdrant-bin /usr/share/ca-certificates /usr/share/ca-certificates
